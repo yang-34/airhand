@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
+import { closeTab, fmtCode, pairSession, reconnectSession, toggleFullscreen } from "../lib/actions";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
 import { isNearToolbar, toolbarLeaveThreshold } from "../lib/auto-fullscreen.ts";
 import { type MsgKey, t, useT } from "../lib/i18n";
@@ -690,18 +690,18 @@ export function SessionView({ s }: { s: RemoteSession }) {
                     autoFocus
                     onChange={(e) => setPairing(e.target.value.replace(/\D/g, "").slice(0, 6))}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter" && pairing.length === 6) s.pairWith(pairing);
+                      if (e.key === "Enter" && pairing.length === 6) pairSession(s, pairing);
                     }}
                   />
                 )}
                 <div className="overlay-actions">
                   {needsPairing ? (
-                    <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => s.pairWith(pairing)}>
+                    <button className="primary-btn small" disabled={pairing.length !== 6} onClick={() => pairSession(s, pairing)}>
                       <IconRefresh size={16} />
                       {t("session.pairAndReconnect")}
                     </button>
                   ) : (
-                    <button className="primary-btn small" onClick={() => s.reconnect()}>
+                    <button className="primary-btn small" onClick={() => reconnectSession(s)}>
                       <IconRefresh size={16} />
                       {t("session.reconnect")}
                     </button>

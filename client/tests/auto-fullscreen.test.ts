@@ -89,4 +89,6 @@ test("shouldTriggerNativeBarAvoid 与 shouldKeepNativeBarAvoid：非沉浸原生
   assert.equal(shouldKeepNativeBarAvoid(186, 154, 32, false), true);
   assert.equal(shouldKeepNativeBarAvoid(187, 154, 32, false), false);
   assert.equal(shouldKeepNativeBarAvoid(400, 154, 32, true), true);
+  // 弹出层通过 Esc 或点击空白关闭后（hasPopover -> false），即使指针未移动也会立即允许收回
+  assert.equal(shouldKeepNativeBarAvoid(400, 154, 32, false), false);
 });

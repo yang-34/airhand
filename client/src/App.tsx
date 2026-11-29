@@ -52,7 +52,9 @@ function shortcut(e: KeyboardEvent): boolean {
 function useNativeBarAvoid(active: boolean, appRef: RefObject<HTMLDivElement | null>): boolean {
   const [avoid, setAvoid] = useState(false);
   const shown = useRef(false);
+  const lastY = useRef(Number.POSITIVE_INFINITY);
   useEffect(() => {
+    let raf = 0;
     const set = (v: boolean) => {
       if (shown.current === v) return;
       shown.current = v;
@@ -73,16 +75,37 @@ function useNativeBarAvoid(active: boolean, appRef: RefObject<HTMLDivElement | n
       return el?.getBoundingClientRect().bottom ?? nativeOffset() + 86;
     };
     const hasPopover = () => Boolean(appRef.current?.querySelector(".popover"));
+    const scheduleRecheck = () => {
+      if (raf) cancelAnimationFrame(raf);
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        if (!shown.current) return;
+        if (!isNativeFs() || !shouldKeepNativeBarAvoid(lastY.current, chromeBottom(), 32, hasPopover())) {
+          set(false);
+        }
+      });
+    };
     const onPointer = (e: PointerEvent) => {
+      lastY.current = e.clientY;
       if (!isNativeFs()) return set(false);
       if (shouldTriggerNativeBarAvoid(e.clientY, e.buttons, e.type === "pointerdown")) {
         set(true);
       } else if (shown.current && !shouldKeepNativeBarAvoid(e.clientY, chromeBottom(), 32, hasPopover())) {
         set(false);
+      } else if (shown.current && hasPopover() && e.type === "pointerdown") {
+        // Popover 在后续冒泡阶段或下一拍才卸载，下一帧复检避免鼠标不移动时双栏一直卡在下方
+        scheduleRecheck();
       }
+    };
+    const onClick = () => {
+      if (shown.current) scheduleRecheck();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (shown.current && e.key === "Escape") scheduleRecheck();
     };
     const onLeave = (e: MouseEvent) => {
       if (e.relatedTarget) return;
+      lastY.current = e.clientY;
       if (!isNativeFs()) return set(false);
       const leaveTop = toolbarLeaveThreshold(true, { top: nativeOffset() }, 48);
       set(hasPopover() || (e.clientY <= leaveTop && e.buttons === 0));
@@ -95,12 +118,17 @@ function useNativeBarAvoid(active: boolean, appRef: RefObject<HTMLDivElement | n
     };
     window.addEventListener("pointermove", onPointer);
     window.addEventListener("pointerdown", onPointer);
+    window.addEventListener("click", onClick);
+    window.addEventListener("keydown", onKeyDown);
     document.addEventListener("mouseout", onLeave);
     window.addEventListener("resize", onResize);
     window.addEventListener("blur", onBlur);
     return () => {
+      if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("pointermove", onPointer);
       window.removeEventListener("pointerdown", onPointer);
+      window.removeEventListener("click", onClick);
+      window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("mouseout", onLeave);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("blur", onBlur);

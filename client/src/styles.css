@@ -2195,6 +2195,14 @@ html.native-fullscreen .session-view.immersive:has(.popover) .toolbar {
 .popout.immersive .popout-bar.revealed {
   transform: translate(-50%, 0);
 }
+/* macOS 原生全屏空间里的弹出窗口：工具栏同样下移避让滑落的系统菜单栏与标题栏 */
+html.native-fullscreen .popout.immersive .popout-bar {
+  top: var(--native-fs-toolbar-top, 68px);
+  transform: translate(-50%, calc(-100% - var(--native-fs-toolbar-top, 68px) - 24px));
+}
+html.native-fullscreen .popout.immersive .popout-bar.revealed {
+  transform: translate(-50%, 0);
+}
 
 /* ───────── 画质面板 ─────────
  * 标题、底部的编码器信息固定，中间滚动；高度不超过弹出层下面剩下的空间（--pop-max-h，见 Popover.tsx） */

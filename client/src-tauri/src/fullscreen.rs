@@ -19,7 +19,7 @@
 use tauri::WebviewWindow;
 
 #[cfg(target_os = "macos")]
-pub use mac::{reset, set, sync_native_ui};
+pub use mac::{mark_popout_native_ui, reset, set, sync_native_ui, sync_popout_native_ui};
 
 /// 窗口是不是全屏（Tauri 的 `is_fullscreen` 不知道 macOS 上自己做的全屏）
 pub fn is_on(window: &WebviewWindow) -> tauri::Result<bool> {
@@ -162,6 +162,8 @@ mod mac {
     /// 本次原生系统全屏空间是由应用内全屏触发进入的（退出沉浸全屏时一并退出系统全屏空间；
     /// 用户自己点绿灯进的系统全屏则保持不变）
     static NATIVE_ENTERED_BY_APP: AtomicBool = AtomicBool::new(false);
+    /// 若在原生全屏进入动画尚未置位 `FullScreen` 时请求退出，先标记待退出，待进入完成首次确认时立即退回
+    static PENDING_NATIVE_EXIT: AtomicBool = AtomicBool::new(false);
     /// macOS 原生全屏切换动画期间 `is_fullscreen()` 尚未变成 true，窗口 resize 事件先到时用此保护避免误判退出
     static ENTERING_NATIVE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
     const NATIVE_ENTER_GRACE: Duration = Duration::from_millis(1800);
@@ -195,7 +197,7 @@ mod mac {
     ];
 
     pub(super) fn is_entering_native() -> bool {
-        let mut guard = ENTERING_NATIVE_UNTIL.lock().unwrap();
+        let mut guard = ENTERING_NATIVE_UNTIL.lock().unwrap_or_else(|e| e.into_inner());
         match *guard {
             Some(until) if Instant::now() < until => true,
             _ => {
@@ -206,7 +208,7 @@ mod mac {
     }
 
     pub(super) fn on_native_confirmed() {
-        *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+        *ENTERING_NATIVE_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     pub(super) fn on_native_absent() {
@@ -221,12 +223,7 @@ mod mac {
         }
     }
 
-    fn apply_native_ui_values(w: &WebviewWindow, on: bool, top: u32) {
-        let next = (on, if on { top } else { 0 });
-        if LAST_NATIVE_UI.get() == Some(next) {
-            return;
-        }
-        LAST_NATIVE_UI.set(Some(next));
+    fn eval_native_ui(w: &WebviewWindow, on: bool, top: u32) {
         let js = if on {
             format!(
                 "document.documentElement?.classList.add('native-fullscreen');\
@@ -241,11 +238,26 @@ mod mac {
         let _ = w.eval(js);
     }
 
+    fn apply_native_ui_values(w: &WebviewWindow, on: bool, top: u32) {
+        let next = (on, if on { top } else { 0 });
+        if LAST_NATIVE_UI.get() == Some(next) {
+            return;
+        }
+        LAST_NATIVE_UI.set(Some(next));
+        eval_native_ui(w, on, top);
+    }
+
     fn apply_native_ui(w: &WebviewWindow, window: &NSWindow) {
         let custom = ACTIVE.load(Ordering::Acquire);
         let style_fs = window.styleMask().contains(NSWindowStyleMask::FullScreen);
         if style_fs {
             on_native_confirmed();
+            if PENDING_NATIVE_EXIT.swap(false, Ordering::AcqRel) {
+                NATIVE_ENTERED_BY_APP.store(false, Ordering::Release);
+                apply_native_ui_values(w, false, 0);
+                let _ = w.set_fullscreen(false);
+                return;
+            }
         }
         let native_fs = !custom && (style_fs || is_entering_native());
         if !native_fs && !custom {
@@ -273,6 +285,37 @@ mod mac {
         });
     }
 
+    /// 弹出窗口由命令切换全屏时立即标记或清理原生全屏避让样式（不共用控制台的 `LAST_NATIVE_UI` 缓存）
+    pub fn mark_popout_native_ui(window: &WebviewWindow, on: bool) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(ptr) = w.ns_window() else {
+                return;
+            };
+            let Some(ns_window) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+                return;
+            };
+            let top = if on { native_toolbar_top(ns_window) } else { 0 };
+            eval_native_ui(&w, on, top);
+        });
+    }
+
+    /// 弹出窗口尺寸变化时同步其原生全屏避让样式
+    pub fn sync_popout_native_ui(window: &WebviewWindow) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(ptr) = w.ns_window() else {
+                return;
+            };
+            let Some(ns_window) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+                return;
+            };
+            let on = ns_window.styleMask().contains(NSWindowStyleMask::FullScreen);
+            let top = if on { native_toolbar_top(ns_window) } else { 0 };
+            eval_native_ui(&w, on, top);
+        });
+    }
+
     pub fn set(window: &WebviewWindow, on: bool, native_space: bool) -> tauri::Result<()> {
         let w = window.clone();
         window.run_on_main_thread(move || {
@@ -291,11 +334,13 @@ mod mac {
                     return;
                 }
                 if ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                    PENDING_NATIVE_EXIT.store(false, Ordering::Release);
                     apply_native_ui(&w, ns_window);
                     return;
                 }
                 if native_space {
-                    *ENTERING_NATIVE_UNTIL.lock().unwrap() =
+                    PENDING_NATIVE_EXIT.store(false, Ordering::Release);
+                    *ENTERING_NATIVE_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some(Instant::now() + NATIVE_ENTER_GRACE);
                     NATIVE_ENTERED_BY_APP.store(true, Ordering::Release);
                     apply_native_ui_values(&w, true, native_toolbar_top(ns_window));
@@ -305,13 +350,17 @@ mod mac {
                     enter(&w, ns_window, mtm);
                 }
             } else {
-                *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+                let was_entering = is_entering_native();
+                *ENTERING_NATIVE_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 if SAVED.with_borrow(Option::is_some) {
                     leave(&w, ns_window, mtm);
                 } else if NATIVE_ENTERED_BY_APP.swap(false, Ordering::AcqRel) {
                     apply_native_ui_values(&w, false, 0);
                     if ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                        PENDING_NATIVE_EXIT.store(false, Ordering::Release);
                         let _ = w.set_fullscreen(false);
+                    } else if was_entering {
+                        PENDING_NATIVE_EXIT.store(true, Ordering::Release);
                     }
                 } else {
                     apply_native_ui(&w, ns_window);
@@ -397,7 +446,8 @@ mod mac {
                 return;
             };
             NATIVE_ENTERED_BY_APP.store(false, Ordering::Release);
-            *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+            PENDING_NATIVE_EXIT.store(false, Ordering::Release);
+            *ENTERING_NATIVE_UNTIL.lock().unwrap_or_else(|e| e.into_inner()) = None;
             LAST_NATIVE_UI.set(None);
             if let Some(saved) = SAVED.take() {
                 ACTIVE.store(false, Ordering::Release);

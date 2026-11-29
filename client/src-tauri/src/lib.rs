@@ -63,6 +63,8 @@ const CONSOLE: &str = "main";
 
 /// 正在退出（或卸载）：关掉控制台时不再切回被控端（见 [`on_console_destroyed`]）
 static EXITING: AtomicBool = AtomicBool::new(false);
+/// 串行化控制台设置异步落盘，避免快速连续切换时乱序覆盖 `config.toml`
+static CONFIG_SAVE_LOCK: Mutex<()> = Mutex::new(());
 
 pub struct AppState {
     hub: StatusHub,
@@ -407,7 +409,7 @@ fn apply_auto_fullscreen(app: &AppHandle, on: bool) {
 }
 
 /// 把"连接后自动全屏"记进 config.toml。Windows 安装版：配置文件由服务里的被控端维护，经命名管道交给它写
-fn save_auto_fullscreen(state: &AppState, on: bool) {
+fn save_auto_fullscreen(state: &AppState, #[cfg_attr(not(windows), allow(unused_variables))] on: bool) {
     #[cfg(windows)]
     if state.service_mode {
         if let Some(Hosting::Service(link)) = &state.services.lock().unwrap().host {
@@ -415,10 +417,11 @@ fn save_auto_fullscreen(state: &AppState, on: bool) {
         }
         return;
     }
-    #[cfg(not(windows))]
-    let _ = state;
+    let hub = state.hub.clone();
     std::thread::spawn(move || {
-        if let Err(e) = config::save_auto_fullscreen(on) {
+        let _guard = CONFIG_SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let latest = hub.borrow().auto_fullscreen;
+        if let Err(e) = config::save_auto_fullscreen(latest) {
             warn!("can't save the auto-fullscreen setting: {e:#}");
         }
     });
@@ -431,8 +434,11 @@ fn apply_native_fullscreen(app: &AppHandle, on: bool) {
         let state = app.state::<AppState>();
         info!(on, "setting macOS native full-screen Space preference");
         state.hub.send_modify(|s| s.native_fullscreen = on);
+        let hub = state.hub.clone();
         std::thread::spawn(move || {
-            if let Err(e) = config::save_native_fullscreen(on) {
+            let _guard = CONFIG_SAVE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+            let latest = hub.borrow().native_fullscreen;
+            if let Err(e) = config::save_native_fullscreen(latest) {
                 warn!("can't save the native-fullscreen setting: {e:#}");
             }
         });
@@ -788,7 +794,11 @@ fn warp_pointer(window: tauri::WebviewWindow, x: f64, y: f64) -> Result<(), Prob
 #[tauri::command]
 fn popout_set_fullscreen(app: AppHandle, label: String, on: bool) -> Result<(), Problem> {
     match popout::window(&app, &label) {
-        Some(w) => w.set_fullscreen(on).map_err(Problem::failed),
+        Some(w) => {
+            #[cfg(target_os = "macos")]
+            fullscreen::mark_popout_native_ui(&w, on);
+            w.set_fullscreen(on).map_err(Problem::failed)
+        }
         None => Ok(()),
     }
 }
@@ -1087,17 +1097,22 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == CONSOLE {
-                match event {
-                    WindowEvent::Destroyed => on_console_destroyed(window.app_handle()),
-                    #[cfg(target_os = "macos")]
-                    WindowEvent::Resized(_) => {
+            let label = window.label();
+            match event {
+                WindowEvent::Destroyed if label == CONSOLE => {
+                    on_console_destroyed(window.app_handle());
+                }
+                #[cfg(target_os = "macos")]
+                WindowEvent::Resized(_) => {
+                    if label == CONSOLE {
                         if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
                             fullscreen::sync_native_ui(&w);
                         }
+                    } else if let Some(w) = popout::window(window.app_handle(), label) {
+                        fullscreen::sync_popout_native_ui(&w);
                     }
-                    _ => {}
                 }
+                _ => {}
             }
         })
         .build(tauri::generate_context!())

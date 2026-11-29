@@ -101,6 +101,18 @@ export function closeTab(view: string) {
   else if (view !== "grid") store.remove(view);
 }
 
+/** 断线提示页手动重连：重置本次连接自动全屏标记后再重连 */
+export function reconnectSession(s: RemoteSession) {
+  autoFullscreened.delete(s);
+  s.reconnect();
+}
+
+/** 断线提示页输入配对码重连：重置本次连接自动全屏标记后再配对重连 */
+export function pairSession(s: RemoteSession, pairing: string) {
+  autoFullscreened.delete(s);
+  s.pairWith(pairing);
+}
+
 /** 重新打开最近关闭的会话（Ctrl+Shift+T） */
 export function reopenLast() {
   const r = store.get().recent[0];
