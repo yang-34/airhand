@@ -2085,6 +2085,15 @@ kbd {
 .session-view.immersive:has(.popover) .toolbar {
   transform: translate(-50%, 0);
 }
+/* macOS 原生全屏空间：鼠标碰顶时系统菜单栏和红绿灯标题栏会一起滑下，把悬浮工具栏下移到其正下方避让 */
+html.native-fullscreen .session-view.immersive .toolbar {
+  top: var(--native-fs-toolbar-top, 68px);
+  transform: translate(-50%, calc(-100% - var(--native-fs-toolbar-top, 68px) - 24px));
+}
+html.native-fullscreen .session-view.immersive .toolbar.revealed,
+html.native-fullscreen .session-view.immersive:has(.popover) .toolbar {
+  transform: translate(-50%, 0);
+}
 
 /* ───────── 弹出窗口（对方的一个显示器放在单独的窗口里，见 lib/popout.ts、components/PopoutView.tsx） ─────────
  * 画面铺满窗口（平时让出顶上的工具栏），工具栏和提示在上面一层（.popout-ui，不挡画面上的鼠标）。

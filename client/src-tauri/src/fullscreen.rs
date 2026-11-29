@@ -19,14 +19,26 @@
 use tauri::WebviewWindow;
 
 #[cfg(target_os = "macos")]
-pub use mac::{reset, set};
+pub use mac::{reset, set, sync_native_ui};
 
 /// 窗口是不是全屏（Tauri 的 `is_fullscreen` 不知道 macOS 上自己做的全屏）
 pub fn is_on(window: &WebviewWindow) -> tauri::Result<bool> {
     #[cfg(target_os = "macos")]
-    if mac::ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
-        return Ok(true);
+    {
+        if mac::ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
+            return Ok(true);
+        }
+        if window.is_fullscreen()? {
+            mac::on_native_confirmed();
+            return Ok(true);
+        }
+        if mac::is_entering_native() {
+            return Ok(true);
+        }
+        mac::on_native_absent();
+        return Ok(false);
     }
+    #[cfg(not(target_os = "macos"))]
     window.is_fullscreen()
 }
 
@@ -41,7 +53,7 @@ pub fn webview_inset() -> f64 {
 }
 
 #[cfg(not(target_os = "macos"))]
-pub fn set(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
+pub fn set(window: &WebviewWindow, on: bool, _native_space: bool) -> tauri::Result<()> {
     if on {
         window.set_fullscreen(true)?;
         pause_edge_resize(window, true)
@@ -126,8 +138,10 @@ fn pause_edge_resize(window: &WebviewWindow, paused: bool) -> tauri::Result<()> 
 /// * 点窗口的绿色按钮进入的是系统全屏，照常显示菜单栏；这时这里什么都不改。
 #[cfg(target_os = "macos")]
 mod mac {
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
+    use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
 
     use std::ffi::CString;
 
@@ -143,8 +157,14 @@ mod mac {
     use tauri::{AppHandle, WebviewWindow};
     use tracing::warn;
 
-    /// 控制台在从界面进入的全屏里
+    /// 控制台在从界面进入的沉浸覆盖全屏里
     pub static ACTIVE: AtomicBool = AtomicBool::new(false);
+    /// 本次原生系统全屏空间是由应用内全屏触发进入的（退出沉浸全屏时一并退出系统全屏空间；
+    /// 用户自己点绿灯进的系统全屏则保持不变）
+    static NATIVE_ENTERED_BY_APP: AtomicBool = AtomicBool::new(false);
+    /// macOS 原生全屏切换动画期间 `is_fullscreen()` 尚未变成 true，窗口 resize 事件先到时用此保护避免误判退出
+    static ENTERING_NATIVE_UNTIL: Mutex<Option<Instant>> = Mutex::new(None);
+    const NATIVE_ENTER_GRACE: Duration = Duration::from_millis(1800);
 
     /// 进入全屏之前的样子
     struct Saved {
@@ -162,6 +182,7 @@ mod mac {
     thread_local! {
         /// 只在主线程上用
         static SAVED: RefCell<Option<Saved>> = const { RefCell::new(None) };
+        static LAST_NATIVE_UI: Cell<Option<(bool, u32)>> = const { Cell::new(None) };
     }
 
     /// 全屏时窗口比屏幕四周各大出多少（pt），要比窗口的圆角大（macOS 27 上控制台窗口的圆角实测约 16pt）
@@ -173,7 +194,86 @@ mod mac {
         NSWindowButton::ZoomButton,
     ];
 
-    pub fn set(window: &WebviewWindow, on: bool) -> tauri::Result<()> {
+    pub(super) fn is_entering_native() -> bool {
+        let mut guard = ENTERING_NATIVE_UNTIL.lock().unwrap();
+        match *guard {
+            Some(until) if Instant::now() < until => true,
+            _ => {
+                *guard = None;
+                false
+            }
+        }
+    }
+
+    pub(super) fn on_native_confirmed() {
+        *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+    }
+
+    pub(super) fn on_native_absent() {
+        NATIVE_ENTERED_BY_APP.store(false, Ordering::Release);
+    }
+
+    fn native_toolbar_top(window: &NSWindow) -> u32 {
+        if window.screen().is_some_and(|s| notch_height(&s) > 0.0) {
+            48
+        } else {
+            68
+        }
+    }
+
+    fn apply_native_ui_values(w: &WebviewWindow, on: bool, top: u32) {
+        let next = (on, if on { top } else { 0 });
+        if LAST_NATIVE_UI.get() == Some(next) {
+            return;
+        }
+        LAST_NATIVE_UI.set(Some(next));
+        let js = if on {
+            format!(
+                "document.documentElement?.classList.add('native-fullscreen');\
+                 document.documentElement?.style.setProperty('--native-fs-toolbar-top', '{top}px');\
+                 document.documentElement?.style.setProperty('--fullscreen-top', '0px');"
+            )
+        } else {
+            "document.documentElement?.classList.remove('native-fullscreen');\
+             document.documentElement?.style.removeProperty('--native-fs-toolbar-top');"
+                .to_string()
+        };
+        let _ = w.eval(js);
+    }
+
+    fn apply_native_ui(w: &WebviewWindow, window: &NSWindow) {
+        let custom = ACTIVE.load(Ordering::Acquire);
+        let style_fs = window.styleMask().contains(NSWindowStyleMask::FullScreen);
+        if style_fs {
+            on_native_confirmed();
+        }
+        let native_fs = !custom && (style_fs || is_entering_native());
+        if !native_fs && !custom {
+            on_native_absent();
+        }
+        let top = if native_fs {
+            native_toolbar_top(window)
+        } else {
+            0
+        };
+        apply_native_ui_values(w, native_fs, top);
+    }
+
+    /// 窗口尺寸/全屏态变化时同步原生全屏标记与顶栏避让高度
+    pub fn sync_native_ui(window: &WebviewWindow) {
+        let w = window.clone();
+        let _ = window.run_on_main_thread(move || {
+            let Ok(ptr) = w.ns_window() else {
+                return;
+            };
+            let Some(ns_window) = (unsafe { ptr.cast::<NSWindow>().as_ref() }) else {
+                return;
+            };
+            apply_native_ui(&w, ns_window);
+        });
+    }
+
+    pub fn set(window: &WebviewWindow, on: bool, native_space: bool) -> tauri::Result<()> {
         let w = window.clone();
         window.run_on_main_thread(move || {
             let Some(mtm) = MainThreadMarker::new() else {
@@ -187,9 +287,35 @@ mod mac {
                 return;
             };
             if on {
-                enter(&w, ns_window, mtm);
+                if SAVED.with_borrow(Option::is_some) {
+                    return;
+                }
+                if ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                    apply_native_ui(&w, ns_window);
+                    return;
+                }
+                if native_space {
+                    *ENTERING_NATIVE_UNTIL.lock().unwrap() =
+                        Some(Instant::now() + NATIVE_ENTER_GRACE);
+                    NATIVE_ENTERED_BY_APP.store(true, Ordering::Release);
+                    apply_native_ui_values(&w, true, native_toolbar_top(ns_window));
+                    let _ = w.set_fullscreen(true);
+                } else {
+                    apply_native_ui_values(&w, false, 0);
+                    enter(&w, ns_window, mtm);
+                }
             } else {
-                leave(&w, ns_window, mtm);
+                *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+                if SAVED.with_borrow(Option::is_some) {
+                    leave(&w, ns_window, mtm);
+                } else if NATIVE_ENTERED_BY_APP.swap(false, Ordering::AcqRel) {
+                    apply_native_ui_values(&w, false, 0);
+                    if ns_window.styleMask().contains(NSWindowStyleMask::FullScreen) {
+                        let _ = w.set_fullscreen(false);
+                    }
+                } else {
+                    apply_native_ui(&w, ns_window);
+                }
             }
         })
     }
@@ -270,6 +396,9 @@ mod mac {
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };
+            NATIVE_ENTERED_BY_APP.store(false, Ordering::Release);
+            *ENTERING_NATIVE_UNTIL.lock().unwrap() = None;
+            LAST_NATIVE_UI.set(None);
             if let Some(saved) = SAVED.take() {
                 ACTIVE.store(false, Ordering::Release);
                 saved.backstop.close();

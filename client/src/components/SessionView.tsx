@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeTab, fmtCode, toggleFullscreen } from "../lib/actions";
 import { api, MOUSE_MODES, type MouseMode, type Platform } from "../lib/api";
+import { isNearToolbar, toolbarLeaveThreshold } from "../lib/auto-fullscreen.ts";
 import { type MsgKey, t, useT } from "../lib/i18n";
 import { LocalFiles } from "../lib/files";
 import { errorText, noticeText, problemText, sessionStateText } from "../lib/messages";
@@ -133,10 +134,10 @@ export function useToolbarReveal(active: boolean, toolbar: RefObject<HTMLElement
       set(false);
       return;
     }
-    const near = (x: number, y: number) => {
-      const r = toolbar.current?.getBoundingClientRect();
-      return !!r && x >= r.left - KEEP_NEAR && x <= r.right + KEEP_NEAR && y <= r.bottom + KEEP_NEAR;
-    };
+    const doc = win.document;
+    const isNativeFs = () => doc.documentElement.classList.contains("native-fullscreen");
+    const near = (x: number, y: number) =>
+      isNearToolbar(x, y, toolbar.current?.getBoundingClientRect() ?? null, KEEP_NEAR, isNativeFs());
     const onPointer = (e: PointerEvent) => {
       // 按着键拖动时（例如把远程的窗口拖到顶端）不弹出；触摸屏点一下顶端也能弹出
       if (e.clientY <= HOT_EDGE && (e.buttons === 0 || e.type === "pointerdown")) set(true);
@@ -144,9 +145,13 @@ export function useToolbarReveal(active: boolean, toolbar: RefObject<HTMLElement
     };
     const onLeave = (e: MouseEvent) => {
       if (e.relatedTarget) return; // 还在网页里
-      set(e.clientY <= LEAVE_TOP && e.buttons === 0);
+      const leaveTop = toolbarLeaveThreshold(
+        isNativeFs(),
+        toolbar.current?.getBoundingClientRect() ?? null,
+        LEAVE_TOP,
+      );
+      set(e.clientY <= leaveTop && e.buttons === 0);
     };
-    const doc = win.document;
     win.addEventListener("pointermove", onPointer);
     win.addEventListener("pointerdown", onPointer);
     doc.addEventListener("mouseout", onLeave);

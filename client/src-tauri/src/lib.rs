@@ -288,11 +288,12 @@ fn open_console(app: &AppHandle) {
         };
         let builder = builder
             .title(console_title())
-            // 首屏就用当前语言和自动全屏偏好（之后的切换通过事件同步）
+            // 首屏就用当前语言和全屏偏好（之后的切换通过事件同步）
             .initialization_script(format!(
-                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_AUTO_FULLSCREEN__ = {};",
+                "window.__AIRHAND_LANG__ = {:?}; window.__AIRHAND_AUTO_FULLSCREEN__ = {}; window.__AIRHAND_NATIVE_FULLSCREEN__ = {};",
                 i18n::current().code(),
                 app.state::<AppState>().hub.borrow().auto_fullscreen,
+                app.state::<AppState>().hub.borrow().native_fullscreen,
             ))
             .inner_size(1360.0, 860.0)
             .min_inner_size(820.0, 560.0)
@@ -421,6 +422,23 @@ fn save_auto_fullscreen(state: &AppState, on: bool) {
             warn!("can't save the auto-fullscreen setting: {e:#}");
         }
     });
+}
+
+/// 切换"macOS 使用系统全屏空间"（菜单栏菜单或控制台设置），马上更新状态并记进 config.toml
+fn apply_native_fullscreen(app: &AppHandle, on: bool) {
+    #[cfg(target_os = "macos")]
+    {
+        let state = app.state::<AppState>();
+        info!(on, "setting macOS native full-screen Space preference");
+        state.hub.send_modify(|s| s.native_fullscreen = on);
+        std::thread::spawn(move || {
+            if let Err(e) = config::save_native_fullscreen(on) {
+                warn!("can't save the native-fullscreen setting: {e:#}");
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, on);
 }
 
 fn on_console_destroyed(app: &AppHandle) {
@@ -573,6 +591,11 @@ pub(crate) fn on_menu(app: &AppHandle, id: &str) {
             apply_auto_fullscreen(app, on);
         }
         #[cfg(target_os = "macos")]
+        "native_fullscreen" => {
+            let on = !app.state::<AppState>().hub.borrow().native_fullscreen;
+            apply_native_fullscreen(app, on);
+        }
+        #[cfg(target_os = "macos")]
         "repair_awdl" => awdl::repair(app),
         #[cfg(target_os = "macos")]
         "receive_files" => {
@@ -647,18 +670,21 @@ struct AppInfo {
     hostname: String,
     lang: Lang,
     auto_fullscreen: bool,
+    native_fullscreen: bool,
     /// 配置文件（也保存着我的设备）的路径，控制台的菜单里显示
     config_path: Option<String>,
 }
 
 pub(crate) fn app_info(app: &AppHandle) -> AppInfo {
+    let hub = app.state::<AppState>().hub.borrow();
     AppInfo {
         version: config::VERSION,
         server: config::settings().server.clone(),
         pinned: config::pinned(),
         hostname: sysinfo::host_identity().0,
         lang: i18n::current(),
-        auto_fullscreen: app.state::<AppState>().hub.borrow().auto_fullscreen,
+        auto_fullscreen: hub.auto_fullscreen,
+        native_fullscreen: hub.native_fullscreen,
         config_path: config::path().map(|p| p.display().to_string()),
     }
 }
@@ -715,6 +741,12 @@ fn set_auto_fullscreen(app: AppHandle, on: bool) {
     apply_auto_fullscreen(&app, on);
 }
 
+/// 控制台切换"macOS 使用系统全屏空间"
+#[tauri::command]
+fn set_native_fullscreen(app: AppHandle, on: bool) {
+    apply_native_fullscreen(&app, on);
+}
+
 /// 控制台和控制端服务之间的 WebSocket 地址：会话、画面、声音都走它，不走 Tauri 的 IPC（见 [`console`]）
 #[tauri::command]
 async fn console_url(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<String, Problem> {
@@ -734,8 +766,9 @@ fn clipboard_text() -> Result<String, Problem> {
 
 /// 控制台窗口进入 / 退出全屏（各系统要额外处理的地方见 [`fullscreen`]）
 #[tauri::command]
-fn set_fullscreen(window: tauri::WebviewWindow, on: bool) -> Result<(), Problem> {
-    fullscreen::set(&window, on).map_err(Problem::failed)
+fn set_fullscreen(app: AppHandle, window: tauri::WebviewWindow, on: bool) -> Result<(), Problem> {
+    let native_space = app.state::<AppState>().hub.borrow().native_fullscreen;
+    fullscreen::set(&window, on, native_space).map_err(Problem::failed)
 }
 
 /// 控制台窗口是不是全屏（包括 macOS 上自己铺满屏幕的全屏，见 [`fullscreen`]）
@@ -919,6 +952,7 @@ pub fn run() {
     hub.send_modify(|s| {
         s.update = update::initial(&update_target);
         s.auto_fullscreen = config::settings().auto_fullscreen;
+        s.native_fullscreen = cfg!(target_os = "macos") && config::settings().native_fullscreen;
     });
     #[cfg(windows)]
     hub.send_modify(|s| s.user_autostart = user_autostart);
@@ -947,6 +981,7 @@ pub fn run() {
             console_url,
             set_language,
             set_auto_fullscreen,
+            set_native_fullscreen,
             clipboard_text,
             set_fullscreen,
             window_fullscreen,
@@ -1014,6 +1049,7 @@ pub fn run() {
                 let mut lang = None;
                 let mut update = None;
                 let mut auto_fullscreen = None;
+                let mut native_fullscreen = None;
                 loop {
                     let st = rx.borrow_and_update().clone();
                     tray::refresh(&handle, &st);
@@ -1035,6 +1071,13 @@ pub fn run() {
                             st.auto_fullscreen,
                         );
                     }
+                    if native_fullscreen.replace(st.native_fullscreen) != Some(st.native_fullscreen) {
+                        let _ = handle.emit_to(
+                            CONSOLE,
+                            "native-fullscreen-changed",
+                            st.native_fullscreen,
+                        );
+                    }
                     if rx.changed().await.is_err() {
                         break;
                     }
@@ -1043,8 +1086,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == CONSOLE && matches!(event, WindowEvent::Destroyed) {
-                on_console_destroyed(window.app_handle());
+            if window.label() == CONSOLE {
+                match event {
+                    WindowEvent::Destroyed => on_console_destroyed(window.app_handle()),
+                    #[cfg(target_os = "macos")]
+                    WindowEvent::Resized(_) => {
+                        if let Some(w) = window.app_handle().get_webview_window(CONSOLE) {
+                            fullscreen::sync_native_ui(&w);
+                        }
+                    }
+                    _ => {}
+                }
             }
         })
         .build(tauri::generate_context!())

@@ -44,6 +44,8 @@ const en: Record<MsgKey, Msg> = {
   "menu.language": "Language",
   "menu.autoFullscreen": "Full screen on connect",
   "menu.autoFullscreenHint": "Enter full screen automatically when connected to a computer",
+  "menu.nativeFullscreen": "Use macOS full-screen Space",
+  "menu.nativeFullscreenHint": "Enter macOS's native full-screen Space so trackpad Space swipes work; offsets the toolbar below the menu bar",
   "menu.config": "Config file",
   "menu.configHint": "Settings and My devices are saved in this file",
   "menu.copy": "Copy",

@@ -48,6 +48,8 @@ export default {
   "menu.language": "语言",
   "menu.autoFullscreen": "连接后自动全屏",
   "menu.autoFullscreenHint": "连上电脑后自动进入全屏",
+  "menu.nativeFullscreen": "使用系统全屏空间",
+  "menu.nativeFullscreenHint": "在独立的 macOS 全屏空间里全屏，支持触控板手势切换窗口，悬浮工具栏自动下移避让顶部菜单栏",
   "menu.config": "配置文件",
   "menu.configHint": "设置和我的设备都保存在这个文件里",
   "menu.copy": "复制",

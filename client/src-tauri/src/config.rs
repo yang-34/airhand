@@ -125,6 +125,10 @@ pub struct Settings {
     /// 连上电脑后自动进入全屏（`auto_fullscreen`，桌面控制台）。模板里没有它：在托盘菜单、控制台设置里切换时写入
     /// （[`save_auto_fullscreen`]，马上生效）
     pub auto_fullscreen: bool,
+    /// macOS 全屏时使用系统独立全屏空间（`native_fullscreen`，macOS）。模板里没有它：在托盘菜单、控制台设置里切换时写入
+    /// （[`save_native_fullscreen`]，马上生效）
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub native_fullscreen: bool,
     /// 更新通道（`update_channel`，见 [`crate::update`]）：正式版（默认）或者预发布版。模板里没有它：在托盘菜单、
     /// 控制台里切换时写入（[`save_update`]，马上生效）
     pub update_channel: crate::update::Channel,
@@ -146,6 +150,7 @@ impl Default for Settings {
             prevent_sleep: false,
             pause_awdl: false,
             auto_fullscreen: false,
+            native_fullscreen: false,
             update_channel: crate::update::Channel::Stable,
             check_updates: true,
             saved_code: None,
@@ -269,6 +274,9 @@ fn parse(text: &str) -> Result<Settings> {
     }
     if let Some(v) = doc.get("auto_fullscreen").and_then(|v| v.as_bool()) {
         s.auto_fullscreen = v;
+    }
+    if let Some(v) = doc.get("native_fullscreen").and_then(|v| v.as_bool()) {
+        s.native_fullscreen = v;
     }
     if let Some(v) = doc.get("update_channel").and_then(|v| v.as_str()) {
         match crate::update::Channel::from_code(v) {
@@ -558,6 +566,9 @@ fn regenerate(before: Option<&str>) -> Result<DocumentMut> {
     }
     if let Some(on) = old.get("auto_fullscreen").and_then(Item::as_bool) {
         put_auto_fullscreen(&mut doc, on);
+    }
+    if let Some(on) = old.get("native_fullscreen").and_then(Item::as_bool) {
+        put_native_fullscreen(&mut doc, on);
     }
     if let Some(c) = old
         .get("update_channel")
@@ -904,6 +915,33 @@ fn auto_fullscreen_note() -> String {
     tr!(
         "# 连上电脑后自动进入全屏（桌面控制台）。在托盘菜单或控制台设置里切换时记下\n",
         "# Enter full screen automatically when connected to a computer (desktop console). Saved when you switch \"Full screen on connect\" in the tray menu or console settings\n"
+    )
+}
+
+/// 保存"macOS 使用系统全屏空间"（菜单栏菜单、控制台设置里切换的）
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn save_native_fullscreen(on: bool) -> Result<()> {
+    edit(|doc| {
+        put_native_fullscreen(doc, on);
+        Ok(())
+    })
+}
+
+/// 写入 `native_fullscreen`（模板里没有：默认关闭。加上时带一段说明）
+fn put_native_fullscreen(doc: &mut DocumentMut, on: bool) {
+    put_setting(
+        doc,
+        "native_fullscreen",
+        toml_edit::value(on),
+        native_fullscreen_note,
+    );
+}
+
+/// `native_fullscreen` 前面的说明
+fn native_fullscreen_note() -> String {
+    tr!(
+        "# macOS 全屏时使用系统独立全屏空间：支持触控板手势在桌面之间切换，悬浮工具栏自动下移避让顶部菜单栏；关闭则覆盖当前桌面且不弹出程序坞和菜单栏。在托盘菜单或控制台设置里切换时记下\n",
+        "# Use a native macOS full-screen Space: supports trackpad Space-swipe gestures and offsets the floating toolbar below the menu bar; off keeps Dock and menu bar hidden. Saved when you switch \"Use macOS full-screen Space\" in the tray menu or console settings\n"
     )
 }
 
@@ -1607,6 +1645,35 @@ mod tests {
         put_auto_fullscreen(&mut doc, true);
         let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
         assert!(parse(&again).unwrap().auto_fullscreen);
+    }
+
+    /// macOS 全屏时使用系统独立全屏空间默认关（模板里没有这一项）；切换时记下，带说明，之后只改值；
+    /// 文件被删掉重新生成时接着用
+    #[test]
+    fn native_fullscreen_is_saved() {
+        let tpl = template();
+        assert!(!tpl.contains("native_fullscreen"));
+        assert!(!parse(&tpl).unwrap().native_fullscreen);
+
+        let mut doc: DocumentMut = tpl.parse().unwrap();
+        put_native_fullscreen(&mut doc, true);
+        let text = doc.to_string();
+        let note = native_fullscreen_note();
+        let note = note.lines().next().unwrap();
+        let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("missing {s:?}"));
+        assert!(at(note) < at("native_fullscreen = true"));
+        assert!(at("native_fullscreen = true") < at("[code]"));
+        assert!(parse(&text).unwrap().native_fullscreen);
+
+        put_native_fullscreen(&mut doc, false);
+        let text = doc.to_string();
+        assert_eq!(text.matches(note).count(), 1);
+        assert_eq!(text.matches("native_fullscreen = ").count(), 1);
+        assert!(!parse(&text).unwrap().native_fullscreen);
+
+        put_native_fullscreen(&mut doc, true);
+        let again = regenerate(Some(&doc.to_string())).unwrap().to_string();
+        assert!(parse(&again).unwrap().native_fullscreen);
     }
 
     /// 更新的设置默认是正式版、自动检查（模板里没有）；切换时记下，带说明，之后只改值；

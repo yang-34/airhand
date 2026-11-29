@@ -251,6 +251,15 @@ fn build_menu(app: &AppHandle, st: &AppStatus) -> tauri::Result<Menu<Wry>> {
         None::<&str>,
     )?)?;
     #[cfg(target_os = "macos")]
+    menu.append(&CheckMenuItem::with_id(
+        app,
+        "native_fullscreen",
+        tr!("使用系统全屏空间", "Use macOS full-screen Space"),
+        true,
+        st.native_fullscreen,
+        None::<&str>,
+    )?)?;
+    #[cfg(target_os = "macos")]
     {
         let (id, title, enabled) = crate::clipfiles::macos::menu_item();
         menu.append(&MenuItem::with_id(app, id, title, enabled, None::<&str>)?)?;

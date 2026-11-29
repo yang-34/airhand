@@ -262,6 +262,12 @@ export function setAutoFullscreen(on: boolean) {
   void api.setAutoFullscreen(on);
 }
 
+/** 切换“macOS 使用系统全屏空间”：更新控制台状态并交给 Rust 同步托盘与 config.toml */
+export function setNativeFullscreen(on: boolean) {
+  store.setNativeFullscreen(on);
+  void api.setNativeFullscreen(on);
+}
+
 export async function enterFullscreen() {
   if (store.get().immersive) return;
   store.setImmersive(true);

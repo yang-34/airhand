@@ -43,6 +43,8 @@ pub struct AppStatus {
     pub update: crate::update::UpdateStatus,
     /// 连上电脑后自动进入全屏（托盘菜单和控制台设置里同步显示，见 `config::Settings::auto_fullscreen`）
     pub auto_fullscreen: bool,
+    /// macOS 全屏时使用系统独立全屏空间（托盘菜单和控制台设置里同步显示，见 `config::Settings::native_fullscreen`）
+    pub native_fullscreen: bool,
 }
 
 impl Default for AppStatus {
@@ -58,6 +60,7 @@ impl Default for AppStatus {
             login_item: None,
             update: crate::update::UpdateStatus::default(),
             auto_fullscreen: false,
+            native_fullscreen: false,
         }
     }
 }

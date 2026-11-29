@@ -143,6 +143,8 @@ export interface AppInfo {
   lang: Lang;
   /** 连接后自动进入全屏（桌面版从 config.toml 读取） */
   autoFullscreen?: boolean;
+  /** macOS 全屏时使用系统独立全屏空间（从 config.toml 读取） */
+  nativeFullscreen?: boolean;
   /** 配置文件（也保存着"我的设备"）的路径；网页版没有 */
   configPath?: string | null;
 }
@@ -456,6 +458,10 @@ export interface Backend {
   setAutoFullscreen(on: boolean): Promise<void>;
   /** "连接后自动全屏"被切换（包括在托盘菜单里切换） */
   onAutoFullscreenChanged(cb: (on: boolean) => void): () => void;
+  /** 切换"macOS 使用系统全屏空间"（同步托盘菜单并写入 config.toml） */
+  setNativeFullscreen(on: boolean): Promise<void>;
+  /** "macOS 使用系统全屏空间"被切换（包括在菜单栏菜单里切换） */
+  onNativeFullscreenChanged(cb: (on: boolean) => void): () => void;
   /** 让窗口全屏（桌面版；网页版只有网页全屏，什么也不做） */
   setWindowFullscreen(on: boolean): Promise<void>;
   /** 窗口退出了全屏（例如按了系统快捷键） */

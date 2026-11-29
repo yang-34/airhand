@@ -209,6 +209,10 @@ class WebConsole extends ConsoleLink implements Backend {
   onAutoFullscreenChanged() {
     return () => {};
   }
+  async setNativeFullscreen() {}
+  onNativeFullscreenChanged() {
+    return () => {};
+  }
   async setWindowFullscreen() {}
   onWindowFullscreenExit() {
     return () => {};

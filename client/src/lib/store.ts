@@ -6,7 +6,7 @@ import type { AppInfo, Codec, Problem, QualitySettings, SavedDevice, ServerState
 import { fmtCode } from "./devices";
 import { ENHANCE_LEVELS, type EnhanceLevel } from "./enhance";
 import { SCROLL_STYLES, type ScrollStyle } from "./scroll-style";
-import { initialAutoFullscreen } from "./auto-fullscreen.ts";
+import { initialAutoFullscreen, initialNativeFullscreen } from "./auto-fullscreen.ts";
 import { DEFAULT_PRESET, type PresetId } from "./presets";
 import type { RemoteSession } from "./session";
 
@@ -68,6 +68,8 @@ interface State {
   scrollStyle: ScrollStyle;
   /** 连上电脑后自动进入全屏（桌面版，所有会话通用） */
   autoFullscreen: boolean;
+  /** macOS 全屏时使用系统独立全屏空间 */
+  nativeFullscreen: boolean;
 }
 
 const MAX_RECENT = 8;
@@ -139,6 +141,7 @@ let state: State = {
   localCursor: loadLocalCursor(),
   scrollStyle: loadScrollStyle(),
   autoFullscreen: initialAutoFullscreen(),
+  nativeFullscreen: initialNativeFullscreen(),
 };
 
 const listeners = new Set<() => void>();
@@ -222,6 +225,11 @@ export const store = {
   setAutoFullscreen: (autoFullscreen: boolean) => {
     if (autoFullscreen === state.autoFullscreen) return;
     set({ autoFullscreen });
+  },
+  /** macOS 全屏时是否使用系统独立全屏空间（桌面版由 actions.ts 的 setNativeFullscreen 通知 Rust 保存） */
+  setNativeFullscreen: (nativeFullscreen: boolean) => {
+    if (nativeFullscreen === state.nativeFullscreen) return;
+    set({ nativeFullscreen });
   },
 
   // ── 标签 ──
