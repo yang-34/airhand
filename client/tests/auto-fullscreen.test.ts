@@ -6,6 +6,8 @@ import {
   initialNativeFullscreen,
   isNearToolbar,
   shouldAutoFullscreen,
+  shouldKeepNativeBarAvoid,
+  shouldTriggerNativeBarAvoid,
   toolbarLeaveThreshold,
 } from "../src/lib/auto-fullscreen.ts";
 
@@ -73,4 +75,18 @@ test("toolbarLeaveThreshold 与 isNearToolbar：原生全屏下放行顶部滑�
   assert.equal(isNearToolbar(50, 60, rect, 32, true), true);
   assert.equal(isNearToolbar(500, 100, rect, 32, true), true);
   assert.equal(isNearToolbar(500, 160, rect, 32, true), false);
+});
+
+test("shouldTriggerNativeBarAvoid 与 shouldKeepNativeBarAvoid：非沉浸原生全屏下触发与收回避让", () => {
+  assert.equal(shouldTriggerNativeBarAvoid(4, 0, false), true);
+  assert.equal(shouldTriggerNativeBarAvoid(6, 1, true), true);
+  // 按着鼠标拖东西路过顶边不误触发
+  assert.equal(shouldTriggerNativeBarAvoid(3, 1, false), false);
+  assert.equal(shouldTriggerNativeBarAvoid(20, 0, false), false);
+
+  // 下移后总高度约 68 + 40 + 46 = 154px，留在顶部双栏或打开弹出层时保持避让，回到远程桌面后收回
+  assert.equal(shouldKeepNativeBarAvoid(120, 154, 32, false), true);
+  assert.equal(shouldKeepNativeBarAvoid(186, 154, 32, false), true);
+  assert.equal(shouldKeepNativeBarAvoid(187, 154, 32, false), false);
+  assert.equal(shouldKeepNativeBarAvoid(400, 154, 32, true), true);
 });

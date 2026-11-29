@@ -176,6 +176,25 @@ html.os-linux:not(.maximized) .app:not(.immersive)::after {
 .titlebar.native-buttons {
   padding-left: 80px;
 }
+/* macOS 原生全屏空间里系统红绿灯移到了顶部滑落标题栏，标签栏左侧无需再留 80px 空隙 */
+html.native-fullscreen .titlebar.native-buttons {
+  padding-left: 10px;
+}
+/* macOS 原生全屏（非沉浸模式）：鼠标碰顶时系统菜单栏+红绿灯栏滑下覆盖顶部，平滑下移标签栏与工具栏避让且不改变画布尺寸 */
+html.native-fullscreen .app:not(.immersive) .titlebar,
+html.native-fullscreen .app:not(.immersive) .session-view .toolbar {
+  transition:
+    transform 0.18s ease,
+    background 0.18s ease;
+}
+html.native-fullscreen .app:not(.immersive).native-bar-avoid .titlebar,
+html.native-fullscreen .app:not(.immersive).native-bar-avoid .session-view .toolbar {
+  transform: translateY(var(--native-fs-toolbar-top, 68px));
+  background: rgba(12, 14, 22, 0.94);
+}
+html.native-fullscreen .app:not(.immersive).native-bar-avoid .session-view .toolbar {
+  z-index: 15;
+}
 /* Windows / Linux / 网页版最左边的 Logo：只是标识，不能点 */
 .brand {
   width: 26px;

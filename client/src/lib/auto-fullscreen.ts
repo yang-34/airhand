@@ -54,3 +54,23 @@ export function isNearToolbar(
   if (nativeFullscreen && y <= rect.top + 8) return true;
   return x >= rect.left - keepNear && x <= rect.right + keepNear && y <= rect.bottom + keepNear;
 }
+
+/** 非沉浸原生全屏下：指针悬停或点按顶边热区时触发顶部双栏下移避让（拖动手势不触发） */
+export function shouldTriggerNativeBarAvoid(
+  clientY: number,
+  buttons: number,
+  isPointerDown: boolean,
+  hotEdge = 6,
+): boolean {
+  return clientY <= hotEdge && (buttons === 0 || isPointerDown);
+}
+
+/** 非沉浸原生全屏下：指针仍在下移后的标签栏/工具栏区域内，或正打开弹出菜单时保持避让 */
+export function shouldKeepNativeBarAvoid(
+  clientY: number,
+  chromeBottom: number,
+  keepNear = 32,
+  hasPopover = false,
+): boolean {
+  return hasPopover || clientY <= chromeBottom + keepNear;
+}

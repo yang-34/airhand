@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ConnectView } from "./components/ConnectView";
 import { GridView } from "./components/GridView";
@@ -8,6 +8,7 @@ import { TitleBar } from "./components/TitleBar";
 import { WebUnsupported, webUnsupported } from "./components/WebUnsupported";
 import { allowClose, applyFullscreen, closeTab, loadDevices, reopenLast } from "./lib/actions";
 import { api } from "./lib/api";
+import { shouldKeepNativeBarAvoid, shouldTriggerNativeBarAvoid, toolbarLeaveThreshold } from "./lib/auto-fullscreen.ts";
 import { supportedDecoders } from "./lib/codec";
 import { setLang, useLang } from "./lib/i18n";
 import { markPlatform } from "./lib/platform";
@@ -47,10 +48,73 @@ function shortcut(e: KeyboardEvent): boolean {
   return true;
 }
 
+/** 非沉浸 macOS 原生全屏下：鼠标碰顶时平滑下移标签栏与工具栏，避开系统滑落的菜单栏和红绿灯标题栏 */
+function useNativeBarAvoid(active: boolean, appRef: RefObject<HTMLDivElement | null>): boolean {
+  const [avoid, setAvoid] = useState(false);
+  const shown = useRef(false);
+  useEffect(() => {
+    const set = (v: boolean) => {
+      if (shown.current === v) return;
+      shown.current = v;
+      setAvoid(v);
+    };
+    if (!active) {
+      set(false);
+      return;
+    }
+    const isNativeFs = () => document.documentElement.classList.contains("native-fullscreen");
+    const nativeOffset = () => {
+      const raw = getComputedStyle(document.documentElement).getPropertyValue("--native-fs-toolbar-top");
+      const n = Number.parseFloat(raw);
+      return Number.isFinite(n) && n > 0 ? n : 68;
+    };
+    const chromeBottom = () => {
+      const el = appRef.current?.querySelector(".toolbar") ?? appRef.current?.querySelector(".titlebar");
+      return el?.getBoundingClientRect().bottom ?? nativeOffset() + 86;
+    };
+    const hasPopover = () => Boolean(appRef.current?.querySelector(".popover"));
+    const onPointer = (e: PointerEvent) => {
+      if (!isNativeFs()) return set(false);
+      if (shouldTriggerNativeBarAvoid(e.clientY, e.buttons, e.type === "pointerdown")) {
+        set(true);
+      } else if (shown.current && !shouldKeepNativeBarAvoid(e.clientY, chromeBottom(), 32, hasPopover())) {
+        set(false);
+      }
+    };
+    const onLeave = (e: MouseEvent) => {
+      if (e.relatedTarget) return;
+      if (!isNativeFs()) return set(false);
+      const leaveTop = toolbarLeaveThreshold(true, { top: nativeOffset() }, 48);
+      set(hasPopover() || (e.clientY <= leaveTop && e.buttons === 0));
+    };
+    const onResize = () => {
+      if (!isNativeFs()) set(false);
+    };
+    const onBlur = () => {
+      if (!hasPopover()) set(false);
+    };
+    window.addEventListener("pointermove", onPointer);
+    window.addEventListener("pointerdown", onPointer);
+    document.addEventListener("mouseout", onLeave);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("pointermove", onPointer);
+      window.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("mouseout", onLeave);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [active, appRef]);
+  return avoid;
+}
+
 function Console() {
   const view = useStore((s) => s.view);
   const sessions = useStore((s) => s.sessions);
   const immersive = useStore((s) => s.immersive);
+  const appRef = useRef<HTMLDivElement>(null);
+  const avoidNativeBar = useNativeBarAvoid(!immersive, appRef);
 
   useEffect(() => {
     const unLang = api.onLangChanged(setLang);
@@ -125,7 +189,7 @@ function Console() {
   const active = sessions.find((s) => s.id === view);
 
   return (
-    <div className={`app ${immersive ? "immersive" : ""}`}>
+    <div ref={appRef} className={`app ${immersive ? "immersive" : ""} ${avoidNativeBar ? "native-bar-avoid" : ""}`}>
       {!immersive && <TitleBar />}
       <main className="main">
         {view === "grid" && sessions.length > 0 ? (
