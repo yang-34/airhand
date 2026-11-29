@@ -676,7 +676,8 @@ struct AppInfo {
 }
 
 pub(crate) fn app_info(app: &AppHandle) -> AppInfo {
-    let hub = app.state::<AppState>().hub.borrow();
+    let state = app.state::<AppState>();
+    let hub = state.hub.borrow();
     AppInfo {
         version: config::VERSION,
         server: config::settings().server.clone(),
